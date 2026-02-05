@@ -1,0 +1,313 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["fullTextSearch"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AssociateStatus {
+  PENDING_VALIDATION
+  PENDING_PAYMENT
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+}
+
+enum FarmingScale {
+  MICRO
+  PEQUENO
+  MEDIO
+  GRANDE
+}
+
+enum DocumentType {
+  NFE
+  IDENTIDADE
+  COMPROVANTE_ENDERECO
+  OUTRO
+}
+
+enum DocumentStatus {
+  RECEBIDO
+  EM_ANALISE
+  APROVADO
+  REPROVADO
+}
+
+enum PaymentMethod {
+  PIX
+  BOLETO
+  CARTAO
+}
+
+enum PaymentStatus {
+  PENDENTE
+  PROCESSANDO
+  PAGO
+  FALHOU
+  ESTORNADO
+}
+
+enum ElectionStatus {
+  RASCUNHO
+  PUBLICADA
+  EM_ANDAMENTO
+  ENCERRADA
+}
+
+enum RaffleType {
+  BEM_VINDO
+  LIVE
+  OUTRO
+}
+
+model Associate {
+  id                String              @id @default(cuid())
+  fullName          String
+  cpf               String              @unique
+  email             String              @unique
+  whatsapp          String
+  city              String
+  state             String
+  gender            String?
+  farmName          String?
+  pondAreaHa        Decimal?            @db.Decimal(10, 2)
+  farmingScale      FarmingScale
+  waterSheetHa      Decimal?            @db.Decimal(10, 2)
+  membershipDate    DateTime            @default(now())
+  status            AssociateStatus     @default(PENDING_VALIDATION)
+  whatsappOptIn     Boolean             @default(true)
+  eligibilityDate   DateTime?
+  lastPaymentAt     DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  documents         AssociateDocument[]
+  validations       ValidationCase[]
+  payments          Payment[]
+  votes             Vote[]
+  raffleEntries     RaffleEntry[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  chatbotEvents     ChatbotInteraction[]
+  otpChallenges     OtpChallenge[]
+  accessLogs        AccessLog[]
+
+  @@index([state, farmingScale])
+  @@index([status])
+}
+
+model AssociateDocument {
+  id             String         @id @default(cuid())
+  associateId    String
+  type           DocumentType
+  status         DocumentStatus @default(RECEBIDO)
+  url            String
+  aiConfidence   Float?
+  extractedData  Json?
+  rejectionNotes String?
+  uploadedAt     DateTime       @default(now())
+  validatedAt    DateTime?
+
+  associate      Associate      @relation(fields: [associateId], references: [id], onDelete: Cascade)
+
+  @@index([associateId, type])
+}
+
+model ValidationCase {
+  id              String         @id @default(cuid())
+  associateId     String
+  summary         String
+  aiScore         Float?
+  manualReviewer  String?
+  status          DocumentStatus @default(EM_ANALISE)
+  notes           String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  associate       Associate      @relation(fields: [associateId], references: [id], onDelete: Cascade)
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  associateId       String
+  referenceYear     Int
+  method            PaymentMethod
+  status            PaymentStatus @default(PENDENTE)
+  amountCents       Int
+  dueDate           DateTime
+  paidAt            DateTime?
+  provider          String
+  providerReference String?
+  receiptUrl        String?
+  metadata          Json?
+  createdAt         DateTime      @default(now())
+
+  associate         Associate     @relation(fields: [associateId], references: [id], onDelete: Cascade)
+
+  @@index([associateId, referenceYear])
+}
+
+model Election {
+  id            String         @id @default(cuid())
+  name          String
+  description   String?
+  status        ElectionStatus @default(RASCUNHO)
+  startsAt      DateTime
+  endsAt        DateTime
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  stateScope    String?        // null => nacional
+
+  slates        Slate[]
+  votes         Vote[]
+  auditLogs     AuditLog[]
+
+  @@index([status, startsAt])
+}
+
+model Slate {
+  id          String   @id @default(cuid())
+  electionId  String
+  code        String
+  title       String
+  description String?
+  manifesto   String?
+
+  election    Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  votes       Vote[]
+
+  @@unique([electionId, code])
+}
+
+model Vote {
+  id                String   @id @default(cuid())
+  associateId       String
+  electionId        String
+  slateId           String
+  issuedAt          DateTime @default(now())
+  receiptUrl        String?
+  receiptQrPayload  String
+  cipherPayload     String
+  hashSignature     String   @unique
+  ipAddress         String
+  deviceFingerprint String
+  facialVectorHash  String
+
+  associate         Associate @relation(fields: [associateId], references: [id], onDelete: Cascade)
+  election          Election  @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  slate             Slate     @relation(fields: [slateId], references: [id], onDelete: Cascade)
+
+  @@unique([associateId, electionId])
+}
+
+model Notification {
+  id            String   @id @default(cuid())
+  associateId   String
+  channel       String
+  template      String
+  payload       Json?
+  deliveredAt   DateTime?
+  status        String
+  errorMessage  String?
+  createdAt     DateTime @default(now())
+
+  associate     Associate @relation(fields: [associateId], references: [id], onDelete: Cascade)
+}
+
+model Raffle {
+  id           String     @id @default(cuid())
+  title        String
+  description  String?
+  raffleType   RaffleType @default(OUTRO)
+  scheduledFor DateTime?
+  liveEventUrl String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  isClosed     Boolean    @default(false)
+
+  entries      RaffleEntry[]
+}
+
+model RaffleEntry {
+  id            String    @id @default(cuid())
+  raffleId      String
+  associateId   String
+  code          String
+  createdAt     DateTime  @default(now())
+  isWinner      Boolean   @default(false)
+  drawnAt       DateTime?
+
+  raffle        Raffle    @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  associate     Associate @relation(fields: [associateId], references: [id], onDelete: Cascade)
+
+  @@unique([raffleId, associateId])
+  @@index([code])
+}
+
+model AuditLog {
+  id            String   @id @default(cuid())
+  associateId   String?
+  electionId    String?
+  actor         String
+  action        String
+  metadata      Json?
+  createdAt     DateTime @default(now())
+
+  associate     Associate? @relation(fields: [associateId], references: [id])
+  election      Election?  @relation(fields: [electionId], references: [id])
+}
+
+model AccessLog {
+  id          String   @id @default(cuid())
+  associateId String?
+  cpf         String?
+  ipAddress   String
+  userAgent   String?
+  context     String
+  createdAt   DateTime @default(now())
+
+  associate   Associate? @relation(fields: [associateId], references: [id])
+
+  @@index([cpf])
+}
+
+model OtpChallenge {
+  id          String   @id @default(cuid())
+  associateId String?
+  cpf         String
+  channel     String
+  codeHash    String
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  associate   Associate? @relation(fields: [associateId], references: [id])
+}
+
+model ChatbotInteraction {
+  id            String   @id @default(cuid())
+  associateId   String?
+  channel       String
+  sessionId     String
+  question      String
+  answer        String?
+  escalated     Boolean  @default(false)
+  metadata      Json?
+  createdAt     DateTime @default(now())
+
+  associate     Associate? @relation(fields: [associateId], references: [id])
+}
+
+model WebhookLog {
+  id            String   @id @default(cuid())
+  provider      String
+  payload       Json
+  status        String
+  receivedAt    DateTime @default(now())
+  processedAt   DateTime?
+  errorMessage  String?
+}
+
